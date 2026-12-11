@@ -9,7 +9,7 @@ WHERE id = $1;
 
 -- name: ListProducts :many
 SELECT * FROM products
-WHERE title ILIKE '%'||sqlc.arg(search)::text||'%' 
+WHERE (to_tsvector('russian',title || ' ' || description ) @@ plainto_tsquery('russian',sqlc.arg(search)::text) OR title ILIKE '%' || sqlc.arg(search)::text || '%' OR sqlc.arg(search)::text = '')
 AND (sqlc.arg(category_id)::bigint = category_id or sqlc.arg(category_id)::bigint = 0) 
 AND (sqlc.arg(min_price)::bigint = 0 OR sqlc.arg(min_price)::bigint <= price) 
 AND (sqlc.arg(max_price)::bigint = 0 OR sqlc.arg(max_price)::bigint >= price) 

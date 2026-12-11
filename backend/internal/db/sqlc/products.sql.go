@@ -160,7 +160,7 @@ func (q *Queries) ListFavorites(ctx context.Context, arg ListFavoritesParams) ([
 
 const listProducts = `-- name: ListProducts :many
 SELECT id, seller_id, category_id, title, description, price, created_at, updated_at FROM products
-WHERE title ILIKE '%'||$3::text||'%' 
+WHERE (to_tsvector('russian',title || ' ' || description ) @@ plainto_tsquery('russian',$3::text) OR title ILIKE '%' || $3::text || '%' OR $3::text = '')
 AND ($4::bigint = category_id or $4::bigint = 0) 
 AND ($5::bigint = 0 OR $5::bigint <= price) 
 AND ($6::bigint = 0 OR $6::bigint >= price) 

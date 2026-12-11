@@ -2,15 +2,16 @@ package product
 
 import (
 	"errors"
-	"log"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
 type Handler struct {
+	logger  *zap.Logger
 	service *Service
 }
 
@@ -46,9 +47,10 @@ type listResponse struct {
 	CorrectedSearch string            `json:"corrected_search,omitempty"`
 }
 
-func NewHandler(service *Service) *Handler {
+func NewHandler(service *Service, logger *zap.Logger) *Handler {
 	handler := Handler{
 		service: service,
+		logger:  logger.Named("product"),
 	}
 	return &handler
 }
@@ -62,6 +64,7 @@ func (h *Handler) Create(c *gin.Context) {
 	}
 	id, ok := sellerID.(int64)
 	if !ok {
+		h.logger.Error("некорректный тип user_id в контексте", zap.String("operation", "Create"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path))
 		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "внутренняя ошибка сервера"})
 		return
 	}
@@ -85,6 +88,7 @@ func (h *Handler) Create(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
+		h.logger.Error("ошибка обработки запроса", zap.String("operation", "Create"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path), zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "не удалось создать товар"})
 		return
 	}
@@ -117,6 +121,7 @@ func (h *Handler) GetByID(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "товар не найден"})
 			return
 		}
+		h.logger.Error("ошибка обработки запроса", zap.String("operation", "GetByID"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path), zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "внутренняя ошибка сервера"})
 		return
 	}
@@ -175,7 +180,8 @@ func (h *Handler) ListProducts(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		log.Printf("ошибка получения каталога: %v", err)
+
+		h.logger.Error("ошибка обработки запроса", zap.String("operation", "ListProducts"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path), zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "внутренняя ошибка сервера"})
 		return
 	}
@@ -208,6 +214,7 @@ func (h *Handler) UpdateProduct(c *gin.Context) {
 	}
 	sellerID, ok := userID.(int64)
 	if !ok {
+		h.logger.Error("некорректный тип user_id в контексте", zap.String("operation", "UpdateProduct"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path))
 		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "внутренняя ошибка сервера"})
 		return
 	}
@@ -244,6 +251,7 @@ func (h *Handler) UpdateProduct(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
+		h.logger.Error("ошибка обработки запроса", zap.String("operation", "UpdateProduct"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path), zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "не удалось обновить товар"})
 		return
 	}
@@ -268,6 +276,7 @@ func (h *Handler) DeleteProduct(c *gin.Context) {
 	}
 	sellerID, ok := userID.(int64)
 	if !ok {
+		h.logger.Error("некорректный тип user_id в контексте", zap.String("operation", "DeleteProduct"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path))
 		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "внутренняя ошибка сервера"})
 		return
 	}
@@ -294,6 +303,7 @@ func (h *Handler) DeleteProduct(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
+		h.logger.Error("ошибка обработки запроса", zap.String("operation", "DeleteProduct"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path), zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "не удалось удалить товар"})
 		return
 	}
@@ -309,6 +319,7 @@ func (h *Handler) UploadImage(c *gin.Context) {
 	}
 	sellerID, ok := userID.(int64)
 	if !ok {
+		h.logger.Error("некорректный тип user_id в контексте", zap.String("operation", "UploadImage"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path))
 		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "внутренняя ошибка сервера"})
 		return
 	}
@@ -329,6 +340,7 @@ func (h *Handler) UploadImage(c *gin.Context) {
 	}
 	file, err := fileHeader.Open()
 	if err != nil {
+		h.logger.Error("ошибка обработки запроса", zap.String("operation", "UploadImage"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path), zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "внутренняя ошибка сервера"})
 		return
 	}
@@ -354,6 +366,7 @@ func (h *Handler) UploadImage(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
+		h.logger.Error("ошибка обработки запроса", zap.String("operation", "UploadImage"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path), zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "не удалось загрузить изображение"})
 		return
 	}
@@ -385,6 +398,7 @@ func (h *Handler) ListImages(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
+		h.logger.Error("ошибка обработки запроса", zap.String("operation", "ListImages"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path), zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "внутренняя ошибка сервера"})
 		return
 	}
@@ -409,6 +423,7 @@ func (h *Handler) DeleteImage(c *gin.Context) {
 	}
 	sellerID, ok := userID.(int64)
 	if !ok {
+		h.logger.Error("некорректный тип user_id в контексте", zap.String("operation", "DeleteImage"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path))
 		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "внутренняя ошибка сервера"})
 		return
 	}
@@ -440,6 +455,7 @@ func (h *Handler) DeleteImage(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
+		h.logger.Error("ошибка обработки запроса", zap.String("operation", "DeleteImage"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path), zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "внутренняя ошибка сервера"})
 		return
 	}
@@ -454,6 +470,7 @@ func (h *Handler) ListMyProducts(c *gin.Context) {
 	}
 	id, ok := sellerID.(int64)
 	if !ok {
+		h.logger.Error("некорректный тип user_id в контексте", zap.String("operation", "ListMyProducts"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path))
 		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "внутренняя ошибка сервера"})
 		return
 	}
@@ -473,6 +490,7 @@ func (h *Handler) ListMyProducts(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
+		h.logger.Error("ошибка обработки запроса", zap.String("operation", "ListMyProducts"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path), zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "внутренняя ошибка сервера"})
 		return
 	}
@@ -500,6 +518,7 @@ func (h *Handler) AddFavorite(c *gin.Context) {
 	}
 	id, ok := userID.(int64)
 	if !ok {
+		h.logger.Error("некорректный тип user_id", zap.String("operation", "AddFavorite"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path))
 		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "внутренняя ошибка сервера"})
 		return
 	}
@@ -518,6 +537,7 @@ func (h *Handler) AddFavorite(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
 		}
+		h.logger.Error("ошибка обработки запроса", zap.String("operation", "AddFavorite"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path), zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "внутренняя ошибка сервера"})
 		return
 	}
@@ -532,6 +552,7 @@ func (h *Handler) DeleteFavorite(c *gin.Context) {
 	}
 	id, ok := userID.(int64)
 	if !ok {
+		h.logger.Error("некорректный тип user_id", zap.String("operation", "DeleteFavorite"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path))
 		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "внутренняя ошибка сервера"})
 		return
 	}
@@ -546,6 +567,7 @@ func (h *Handler) DeleteFavorite(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
+		h.logger.Error("ошибка обработки запроса", zap.String("operation", "DeleteFavorite"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path), zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "внутренняя ошибка сервера"})
 		return
 	}
@@ -560,6 +582,7 @@ func (h *Handler) ListFavorites(c *gin.Context) {
 	}
 	id, ok := userID.(int64)
 	if !ok {
+		h.logger.Error("некорректный тип user_id", zap.String("operation", "ListFavorites"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path))
 		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "внутренняя ошибка сервера"})
 		return
 	}
@@ -579,6 +602,7 @@ func (h *Handler) ListFavorites(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
+		h.logger.Error("ошибка обработки запроса", zap.String("operation", "ListFavorites"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path), zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "внутренняя ошибка сервера"})
 		return
 	}

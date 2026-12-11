@@ -1,6 +1,9 @@
 package auth
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -11,16 +14,19 @@ import (
 )
 
 type TokenManager struct {
-	secret    []byte
-	accessTTL time.Duration
+	secret     []byte
+	accessTTL  time.Duration
+	refreshTTL time.Duration
 }
 
 func NewTokenManager(cfg config.JWTConfig) *TokenManager {
 	secret := []byte(cfg.Secret)
 	accessTTL := cfg.AccessTTL
+	refreshTTL := cfg.RefreshTTL
 	token := TokenManager{
-		secret:    secret,
-		accessTTL: accessTTL,
+		secret:     secret,
+		accessTTL:  accessTTL,
+		refreshTTL: refreshTTL,
 	}
 	return &token
 }
@@ -66,4 +72,12 @@ func (t *TokenManager) ParseAccessToken(tokenString string) (int64, error) {
 		return 0, errors.New("недействительный токен")
 	}
 	return id, nil
+}
+
+func (t *TokenManager) GenerateRefreshToken() (string, string, time.Time) {
+	token := rand.Text()
+	hash := sha256.Sum256([]byte(token))
+	tokenHash := hex.EncodeToString(hash[:])
+	expiresAt := time.Now().Add(t.refreshTTL)
+	return token, tokenHash, expiresAt
 }

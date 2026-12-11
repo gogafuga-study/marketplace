@@ -3,10 +3,20 @@ import {
   useContext,
   useEffect,
   useState,
+  useRef,
   type ReactNode,
 } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, ApiError, TOKEN_KEY, type User, type Product } from './api'
+import {
+  api,
+  ApiError,
+  TOKEN_KEY,
+  REFRESH_TOKEN_KEY,
+  saveTokens,
+  clearTokens,
+  type User,
+  type Product,
+} from './api'
 
 type Session = {
   user?: User
@@ -20,6 +30,7 @@ type Session = {
 const SessionContext = createContext<Session>(null!)
 export function SessionProvider({ children }: { children: ReactNode }) {
   const client = useQueryClient()
+  const sessionAttempt = useRef(0)
   const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN_KEY))
   const [expired, setExpired] = useState(false)
   const me = useQuery({
@@ -30,7 +41,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     staleTime: 60000,
   })
   function signOut() {
-    sessionStorage.removeItem(TOKEN_KEY)
+    sessionAttempt.current++
+    const refresh = sessionStorage.getItem(REFRESH_TOKEN_KEY)
+    clearTokens()
+    if (refresh) void api.logout(refresh).catch(() => {})
     setToken(null)
     client.clear()
   }
@@ -57,16 +71,27 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       void me.refetch()
     },
     signIn: async (email, password) => {
-      const { access_token } = await api.login(email, password)
-      sessionStorage.setItem(TOKEN_KEY, access_token)
+      const attempt = ++sessionAttempt.current
+      const pair = await api.login(email, password)
+      if (attempt !== sessionAttempt.current) {
+        void api.logout(pair.refresh_token).catch(() => {})
+        throw new Error('Вход отменён. Попробуйте снова.')
+      }
+      const { access_token } = pair
+      saveTokens(pair)
       try {
         const user = await api.me()
+        if (attempt !== sessionAttempt.current)
+          throw new Error('Вход отменён. Попробуйте снова.')
         client.clear()
         client.setQueryData(['me', access_token], user)
         setToken(access_token)
         setExpired(false)
       } catch (error) {
-        sessionStorage.removeItem(TOKEN_KEY)
+        if (attempt !== sessionAttempt.current) throw error
+        const refresh = sessionStorage.getItem(REFRESH_TOKEN_KEY)
+        clearTokens()
+        if (refresh) void api.logout(refresh).catch(() => {})
         throw error
       }
     },

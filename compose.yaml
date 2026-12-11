@@ -20,7 +20,6 @@ services:
     image: marketplace-minio:local
     build:
       context: ./deploy/minio
-    pull_policy: build
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}
@@ -41,7 +40,6 @@ services:
     image: marketplace-minio:local
     build:
       context: ./deploy/minio
-    pull_policy: build
     depends_on:
       minio:
         condition: service_healthy
@@ -56,6 +54,129 @@ services:
         mc mb --ignore-existing "local/$$MINIO_BUCKET"
     restart: "no"
 
+  migrate:
+    image: marketplace-backend:local
+    build:
+      context: ./backend
+    environment: &database-environment
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
+      PGUSER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      GOOSE_DRIVER: postgres
+      GOOSE_DBSTRING: "host=postgres port=5432 sslmode=disable"
+    command: ["goose", "-dir", "/app/migrations", "up"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  backend:
+    image: marketplace-backend:local
+    build:
+      context: ./backend
+    environment:
+      <<: *database-environment
+      GIN_MODE: release
+      MARKETPLACE_HTTP__ADDRESS: ":8080"
+      MARKETPLACE_POSTGRES__DSN: "host=postgres port=5432 sslmode=disable"
+      MARKETPLACE_JWT__SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      MARKETPLACE_MINIO__ENDPOINT: minio:9000
+      MARKETPLACE_MINIO__PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-localhost:9000}
+      MARKETPLACE_MINIO__REGION: us-east-1
+      MARKETPLACE_MINIO__ACCESS_KEY: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}
+      MARKETPLACE_MINIO__SECRET_KEY: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
+      MARKETPLACE_MINIO__BUCKET: ${MINIO_BUCKET:-product-images}
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8081}:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/categories"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  frontend:
+    image: marketplace-frontend:local
+    build:
+      context: ./frontend
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-8088}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  tests:
+    profiles: ["test"]
+    image: marketplace-tests:local
+    build:
+      context: ./backend
+      target: tests
+    environment:
+      TESTCONTAINERS_HOST_OVERRIDE: host.docker.internal
+      MINIO_TEST_IMAGE: marketplace-minio:local
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: "no"
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./deploy/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-marketplace}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-marketplace-grafana-dev}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./deploy/monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3000/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 15s
+
 volumes:
   postgres_data:
   minio_data:
+  prometheus_data:
+  grafana_data:

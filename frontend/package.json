@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
+    "test": "node tests/session.cjs",
     "preview": "vite preview --host 127.0.0.1"
   },
   "engines": {
@@ -23,6 +24,7 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
+    "swagger-ui-dist": "5.36.0",
     "typescript": "7.0.2",
     "vite": "8.4.1"
   }

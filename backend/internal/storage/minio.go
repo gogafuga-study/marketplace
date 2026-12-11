@@ -11,9 +11,10 @@ import (
 )
 
 type MinIO struct {
-	client  *minio.Client
-	bucket  string
-	timeout time.Duration
+	client       *minio.Client
+	publicClient *minio.Client
+	bucket       string
+	timeout      time.Duration
 }
 
 func NewMinIO(cfg config.MinIOConfig) (*MinIO, error) {
@@ -24,10 +25,28 @@ func NewMinIO(cfg config.MinIOConfig) (*MinIO, error) {
 	if err != nil {
 		return nil, err
 	}
+	publicClient := client
+	if cfg.PublicEndpoint != "" {
+		// Signing must use the browser-facing host. An explicit region avoids
+		// querying localhost inside the container for bucket location.
+		region := cfg.Region
+		if region == "" {
+			region = "us-east-1"
+		}
+		publicClient, err = minio.New(cfg.PublicEndpoint, &minio.Options{
+			Creds:  credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, ""),
+			Secure: cfg.UseSSL,
+			Region: region,
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
 	minIO := &MinIO{
-		client:  client,
-		bucket:  cfg.Bucket,
-		timeout: cfg.OperationTimeout,
+		client:       client,
+		publicClient: publicClient,
+		bucket:       cfg.Bucket,
+		timeout:      cfg.OperationTimeout,
 	}
 	return minIO, nil
 }
@@ -67,7 +86,7 @@ func (m *MinIO) Delete(ctx context.Context, objectKey string) error {
 func (m *MinIO) PresignedURL(ctx context.Context, objectKey string, expires time.Duration) (string, error) {
 	limitedCtx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
-	url, err := m.client.PresignedGetObject(
+	url, err := m.publicClient.PresignedGetObject(
 		limitedCtx,
 		m.bucket,
 		objectKey,

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"go.uber.org/zap"
 )
 
 type AccessTokenParser interface {
@@ -13,6 +14,7 @@ type AccessTokenParser interface {
 }
 
 type Handler struct {
+	logger  *zap.Logger
 	service *Service
 }
 
@@ -35,11 +37,13 @@ type loginRequest struct {
 
 type loginResponse struct {
 	Access_token string `json:"access_token"`
+	RefreshToken string `json:"refresh_token"`
 }
 
-func NewHandler(service *Service) *Handler {
+func NewHandler(service *Service, logger *zap.Logger) *Handler {
 	handler := Handler{
 		service: service,
+		logger:  logger.Named("auth"),
 	}
 	return &handler
 }
@@ -66,6 +70,7 @@ func (h *Handler) Register(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "email уже зарегистрирован"})
 			return
 		}
+		h.logger.Error("ошибка обработки запроса", zap.String("operation", "Register"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path), zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "не удалось создать пользователя"})
 		return
 	}
@@ -93,11 +98,13 @@ func (h *Handler) Login(c *gin.Context) {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
 			return
 		}
+		h.logger.Error("ошибка обработки запроса", zap.String("operation", "Login"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path), zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "не удалось войти"})
 		return
 	}
 	loginResponse := loginResponse{
 		Access_token: resultLogin.AccessToken,
+		RefreshToken: resultLogin.RefreshToken,
 	}
 	c.JSON(http.StatusOK, loginResponse)
 }
@@ -136,6 +143,7 @@ func (h *Handler) Me(c *gin.Context) {
 	}
 	id, ok := userID.(int64)
 	if !ok {
+		h.logger.Error("некорректный тип user_id", zap.String("operation", "Me"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path))
 		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "внутренняя ошибка сервера"})
 		return
 	}
@@ -145,6 +153,7 @@ func (h *Handler) Me(c *gin.Context) {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "не авторизован"})
 			return
 		}
+		h.logger.Error("ошибка обработки запроса", zap.String("operation", "Me"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path), zap.Error(err))
 		c.AbortWithStatusJSON(http.StatusInternalServerError, gin.H{"error": "внутренняя ошибка сервера"})
 		return
 	}
@@ -154,4 +163,43 @@ func (h *Handler) Me(c *gin.Context) {
 		Username: user.Username,
 	}
 	c.JSON(http.StatusOK, responseUser)
+}
+
+func (h *Handler) Refresh(c *gin.Context) {
+	var req loginResponse
+	err := c.ShouldBindJSON(&req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный json"})
+		return
+	}
+	loginRes, err := h.service.Refresh(c.Request.Context(), req.RefreshToken)
+	if err != nil {
+		if errors.Is(err, ErrInvalidRefreshToken) {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "недействительный refresh-токен"})
+			return
+		}
+		h.logger.Error("ошибка обработки запроса", zap.String("operation", "Refresh"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path), zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "не удалось обновить токены"})
+		return
+	}
+	c.JSON(http.StatusOK, loginResponse{
+		Access_token: loginRes.AccessToken,
+		RefreshToken: loginRes.RefreshToken,
+	})
+}
+
+func (h *Handler) Logout(c *gin.Context) {
+	var req loginResponse
+	err := c.ShouldBindJSON(&req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "некорректный json"})
+		return
+	}
+	err = h.service.Logout(c.Request.Context(), req.RefreshToken)
+	if err != nil {
+		h.logger.Error("ошибка обработки запроса", zap.String("operation", "Logout"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path), zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "не удалось обновить токены"})
+		return
+	}
+	c.Status(http.StatusNoContent)
 }

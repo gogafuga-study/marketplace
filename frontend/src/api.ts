@@ -36,6 +36,65 @@ export interface ProductInput {
   price: number
 }
 export const TOKEN_KEY = 'daniilberries.access-token'
+export const REFRESH_TOKEN_KEY = 'daniilberries.refresh-token'
+export interface TokenPair {
+  access_token: string
+  refresh_token: string
+}
+let sessionVersion = 0
+let refreshing: { token: string; promise: Promise<void> } | undefined
+export function saveTokens(pair: TokenPair) {
+  sessionVersion++
+  sessionStorage.setItem(TOKEN_KEY, pair.access_token)
+  sessionStorage.setItem(REFRESH_TOKEN_KEY, pair.refresh_token)
+}
+export function clearTokens() {
+  sessionVersion++
+  sessionStorage.removeItem(TOKEN_KEY)
+  sessionStorage.removeItem(REFRESH_TOKEN_KEY)
+}
+function expireSession(version: number) {
+  if (version !== sessionVersion) return
+  clearTokens()
+  window.dispatchEvent(new Event('session-expired'))
+}
+async function refreshSession() {
+  const refresh = sessionStorage.getItem(REFRESH_TOKEN_KEY)
+  if (!refresh) {
+    expireSession(sessionVersion)
+    throw new ApiError('Сессия истекла. Войдите снова.', 401)
+  }
+  if (refreshing?.token === refresh) return refreshing.promise
+  const version = sessionVersion
+  const promise = (async () => {
+    let pair: TokenPair
+    try {
+      pair = await request<TokenPair>('/auth/refresh', {
+        method: 'POST',
+        body: JSON.stringify({ refresh_token: refresh }),
+      })
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401)
+        expireSession(version)
+      throw error
+    }
+    if (!pair.access_token || !pair.refresh_token)
+      throw new ApiError('Сервер вернул неполные данные сессии.', 502)
+    if (version !== sessionVersion) {
+      void api.logout(pair.refresh_token).catch(() => {})
+      throw new ApiError('Сессия изменилась. Повторите запрос.', 401)
+    }
+    // Rotation keeps the same session identity; login/logout change its version.
+    sessionStorage.setItem(TOKEN_KEY, pair.access_token)
+    sessionStorage.setItem(REFRESH_TOKEN_KEY, pair.refresh_token)
+  })()
+  refreshing = { token: refresh, promise }
+  try {
+    await promise
+  } finally {
+    if (refreshing?.promise === promise) refreshing = undefined
+  }
+}
 
 export class ApiError extends Error {
   constructor(
@@ -49,9 +108,17 @@ export class ApiError extends Error {
 export async function request<T>(
   path: string,
   options: RequestInit = {},
+  retried = false,
 ): Promise<T> {
   const headers = new Headers(options.headers)
-  const token = sessionStorage.getItem(TOKEN_KEY)
+  const isAuth = [
+    '/auth/login',
+    '/auth/register',
+    '/auth/refresh',
+    '/auth/logout',
+  ].includes(path)
+  const version = sessionVersion
+  const token = isAuth ? null : sessionStorage.getItem(TOKEN_KEY)
   if (token) headers.set('Authorization', `Bearer ${token}`)
   if (options.body && !(options.body instanceof FormData))
     headers.set('Content-Type', 'application/json')
@@ -91,12 +158,15 @@ export async function request<T>(
           : response.status >= 500
             ? 'Сервер временно недоступен. Попробуйте ещё раз.'
             : 'Не удалось выполнить запрос.'
-    if (
-      response.status === 401 &&
-      token &&
-      !['/auth/login', '/auth/register'].includes(path)
-    ) {
-      window.dispatchEvent(new Event('session-expired'))
+    if (response.status === 401 && token && !isAuth) {
+      if (version !== sessionVersion) throw new ApiError(message, 401)
+      if (!retried) {
+        if (sessionStorage.getItem(TOKEN_KEY) === token) await refreshSession()
+        options.signal?.throwIfAborted()
+        if (version !== sessionVersion) throw new ApiError(message, 401)
+        return request<T>(path, options, true)
+      }
+      expireSession(version)
     }
     throw new ApiError(message, response.status)
   }
@@ -114,9 +184,14 @@ export const api = {
     request<ProductImage[]>(`/products/${id}/images`, { signal }),
   me: () => request<User>('/auth/me'),
   login: (email: string, password: string) =>
-    request<{ access_token: string }>('/auth/login', {
+    request<TokenPair>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({ email, password }),
+    }),
+  logout: (refreshToken: string) =>
+    request<void>('/auth/logout', {
+      method: 'POST',
+      body: JSON.stringify({ refresh_token: refreshToken }),
     }),
   register: (email: string, username: string, password: string) =>
     request<User>('/auth/register', {

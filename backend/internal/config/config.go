@@ -18,8 +18,9 @@ type HTTPConfig struct {
 	IdleTimeout  time.Duration `koanf:"idle_timeout"`
 }
 type JWTConfig struct {
-	Secret    string        `koanf:"secret"`
-	AccessTTL time.Duration `koanf:"access_ttl"`
+	Secret     string        `koanf:"secret"`
+	AccessTTL  time.Duration `koanf:"access_ttl"`
+	RefreshTTL time.Duration `koanf:"refresh_ttl"`
 }
 type Config struct {
 	HTTP     HTTPConfig     `koanf:"http"`
@@ -31,9 +32,12 @@ type Config struct {
 type PostgresConfig struct {
 	DSN            string        `koanf:"dsn"`
 	ConnectTimeout time.Duration `koanf:"connect_timeout"`
+	QueryTimeout   time.Duration `koanf:"query_timeout"`
 }
 
 type MinIOConfig struct {
+	PublicEndpoint   string        `koanf:"public_endpoint"`
+	Region           string        `koanf:"region"`
 	Endpoint         string        `koanf:"endpoint"`
 	AccessKey        string        `koanf:"access_key"`
 	SecretKey        string        `koanf:"secret_key"`
@@ -53,9 +57,12 @@ func Load() (Config, error) {
 		"postgres.connect_timeout": 5 * time.Second,
 		"jwt.access_ttl":           15 * time.Minute,
 		"minio.endpoint":           "localhost:9000",
+		"minio.region":             "us-east-1",
 		"minio.bucket":             "product-images",
 		"minio.use_ssl":            false,
 		"minio.operation_timeout":  10 * time.Second,
+		"jwt.refresh_ttl":          7 * 24 * time.Hour,
+		"postgres.query_timeout":   5 * time.Second,
 	}, "."), nil)
 
 	if err != nil {
@@ -130,6 +137,12 @@ func (c Config) Validate() error {
 	}
 	if c.MinIO.OperationTimeout <= 0 {
 		return fmt.Errorf("minio.operation_timeout должен быть больше 0. Получено : %s", c.MinIO.OperationTimeout)
+	}
+	if c.JWT.RefreshTTL <= 0 {
+		return fmt.Errorf("jwt.refresh_ttl должен быть больше 0. Получено : %s", c.JWT.RefreshTTL)
+	}
+	if c.Postgres.QueryTimeout < time.Millisecond {
+		return fmt.Errorf("Postgres.QueryTimeout  должен быть не меньше 1 мс. Получено : %s", c.Postgres.QueryTimeout)
 	}
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gogafuga/marketplace/backend/internal/db/sqlc"
+	"go.uber.org/zap"
 )
 
 type CategoryStore interface {
@@ -13,6 +14,7 @@ type CategoryStore interface {
 }
 
 type Handler struct {
+	logger     *zap.Logger
 	categories CategoryStore
 }
 
@@ -21,9 +23,10 @@ type categoryResponse struct {
 	Name string `json:"name"`
 }
 
-func NewHandler(categories CategoryStore) *Handler {
+func NewHandler(categories CategoryStore, logger *zap.Logger) *Handler {
 	handler := Handler{
 		categories: categories,
+		logger:     logger.Named("category"),
 	}
 	return &handler
 }
@@ -31,6 +34,7 @@ func NewHandler(categories CategoryStore) *Handler {
 func (h *Handler) List(c *gin.Context) {
 	list, err := h.categories.ListCategories(c.Request.Context())
 	if err != nil {
+		h.logger.Error("ошибка обработки запроса", zap.String("operation", "List"), zap.String("method", c.Request.Method), zap.String("path", c.Request.URL.Path), zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "не удалось получить категории"})
 		return
 	}

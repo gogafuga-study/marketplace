@@ -8,4 +8,10 @@ packages:
   github.com/gogafuga/marketplace/backend/internal/auth:
     interfaces:
       UserStore:
-      AccessTokenGenerator:
+      TokenGenerator:
+      RefreshTokenStore:
+  github.com/gogafuga/marketplace/backend/internal/product:
+    interfaces:
+      ProductStore:
+      ImageStore:
+      SearchSuggester:

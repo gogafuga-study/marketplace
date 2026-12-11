@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"time"
@@ -17,36 +16,44 @@ import (
 	"github.com/gogafuga/marketplace/backend/internal/product"
 	"github.com/gogafuga/marketplace/backend/internal/search"
 	"github.com/gogafuga/marketplace/backend/internal/storage"
+	"go.uber.org/zap"
 )
 
 func main() {
-	cfg, err := config.Load()
+	logger, err := zap.NewDevelopment()
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println(cfg.HTTP.Address)
-	fmt.Println(cfg.HTTP.ReadTimeout)
+	defer logger.Sync()
+
+	cfg, err := config.Load()
+	if err != nil {
+		logger.Error("не удалось загрузить конфигурацию", zap.Error(err))
+		return
+	}
 
 	pool, err := db.ConnectDB(context.Background(), cfg.Postgres)
 	if err != nil {
-		log.Fatal(err)
+		logger.Error("не удалось подключиться к БД", zap.Error(err))
+		return
 	}
 	defer pool.Close()
 
-	fmt.Println("успешное подключение к БД")
+	logger.Info("подключение к БД установлено")
 
 	minio, err := storage.NewMinIO(cfg.MinIO)
 	if err != nil {
-		log.Fatal(err)
+		logger.Error("не удалось создать клиент MinIO", zap.Error(err))
+		return
 	}
 
 	spellChecker := search.NewHunspell("assets/dictionaries/ru/index", 2*time.Second)
 	token := auth.NewTokenManager(cfg.JWT)
-	service := auth.NewService(sqlc.New(pool), token)
-	categoryHandler := category.NewHandler(sqlc.New(pool))
+	service := auth.NewService(sqlc.New(pool), token, auth.NewPostrgresRefreshtokenStore(pool))
+	categoryHandler := category.NewHandler(sqlc.New(pool), logger)
 	productService := product.NewService(sqlc.New(pool), minio, spellChecker)
-	productHandler := product.NewHandler(productService)
-	router := httpserver.NewRouter(auth.NewHandler(service), token, categoryHandler, productHandler)
+	productHandler := product.NewHandler(productService, logger)
+	router := httpserver.NewRouter(auth.NewHandler(service, logger), token, categoryHandler, productHandler, logger)
 	server := http.Server{
 		Addr:         cfg.HTTP.Address,
 		Handler:      router,
@@ -55,11 +62,14 @@ func main() {
 		IdleTimeout:  cfg.HTTP.IdleTimeout,
 	}
 
+	logger.Info("запуск HTTP-сервера", zap.String("address", cfg.HTTP.Address))
+
 	if err = server.ListenAndServe(); err != nil {
 		if errors.Is(err, http.ErrServerClosed) {
-			log.Print(err)
+			logger.Info("HTTP-сервер остановлен")
 		} else {
-			log.Fatal(err)
+			logger.Error("ошибка HTTP-сервера", zap.Error(err))
+			return
 		}
 	}
 }

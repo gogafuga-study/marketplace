@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 
@@ -11,6 +12,14 @@ export default defineConfig(({ mode }) => {
   }
   return {
     plugins: [react()],
+    build: {
+      rollupOptions: {
+        input: {
+          app: fileURLToPath(new URL('./index.html', import.meta.url)),
+          docs: fileURLToPath(new URL('./docs/index.html', import.meta.url)),
+        },
+      },
+    },
     server: { port: 5173, strictPort: true, proxy },
     preview: { port: 4173, strictPort: true, proxy },
   }

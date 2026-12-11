@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/mail"
@@ -11,6 +13,7 @@ import (
 	"github.com/gogafuga/marketplace/backend/internal/db/sqlc"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -24,7 +27,8 @@ type LoginInput struct {
 	Password string
 }
 type LoginResult struct {
-	AccessToken string
+	AccessToken  string
+	RefreshToken string
 }
 
 func (s *Service) Register(ctx context.Context, input RegisterInput) (sqlc.CreateUserRow, error) {
@@ -117,8 +121,18 @@ func (s *Service) Login(ctx context.Context, input LoginInput) (LoginResult, err
 	if err != nil {
 		return LoginResult{}, fmt.Errorf("создание access-токена: %w", err)
 	}
+	refreshToken, tokenHash, expiresAt := s.tokens.GenerateRefreshToken()
+	err = s.refreshTokens.CreateRefreshToken(ctx, sqlc.CreateRefreshTokenParams{
+		UserID:    user.ID,
+		TokenHash: tokenHash,
+		ExpiresAt: pgtype.Timestamptz{Time: expiresAt, Valid: true},
+	})
+	if err != nil {
+		return LoginResult{}, fmt.Errorf("создание refresh-токена: %w", err)
+	}
 	login := LoginResult{
-		AccessToken: token,
+		AccessToken:  token,
+		RefreshToken: refreshToken,
 	}
 	return login, nil
 }
@@ -132,4 +146,38 @@ func (s *Service) GetCurrentUser(ctx context.Context, userId int64) (sqlc.GetUse
 		return sqlc.GetUserByIDRow{}, err
 	}
 	return userID, nil
+}
+
+func (s *Service) Refresh(ctx context.Context, refreshToken string) (LoginResult, error) {
+	if strings.TrimSpace(refreshToken) == "" {
+		return LoginResult{}, ErrInvalidRefreshToken
+	}
+	hash := sha256.Sum256([]byte(refreshToken))
+	oldHash := hex.EncodeToString(hash[:])
+	newRefreshToken, newHash, expiresAt := s.tokens.GenerateRefreshToken()
+	userID, err := s.refreshTokens.RotateRefreshToken(ctx, oldHash, newHash, expiresAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return LoginResult{}, ErrInvalidRefreshToken
+		}
+		return LoginResult{}, fmt.Errorf("ошибка бд: %w", err)
+	}
+	newToken, err := s.tokens.GenerateAccessToken(userID)
+	if err != nil {
+		return LoginResult{}, err
+	}
+	return LoginResult{
+		AccessToken:  newToken,
+		RefreshToken: newRefreshToken,
+	}, nil
+}
+
+func (s *Service) Logout(ctx context.Context, refreshToken string) error {
+	hash := sha256.Sum256([]byte(refreshToken))
+	tokenHash := hex.EncodeToString(hash[:])
+	err := s.refreshTokens.DeleteRefreshToken(ctx, tokenHash)
+	if err != nil {
+		return err
+	}
+	return nil
 }
